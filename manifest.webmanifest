@@ -1,0 +1,16 @@
+{
+  "name": "מרוץ הכפל",
+  "short_name": "מרוץ הכפל",
+  "description": "רצים, אוספים כוכבים ועוברים בדונאט התשובה הנכונה.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#a998ff",
+  "theme_color": "#a998ff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
