@@ -223,6 +223,7 @@
   @media (prefers-reduced-motion: reduce) { #splash *, #splash { animation: none !important; } }
 </style>
 <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }</script>
+<script data-goatcounter="https://avihaiel.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body>
 <div id="splash">
@@ -352,6 +353,8 @@ import * as THREE from 'three';
 
 /* ============================== save & learning ============================== */
 const KEY = 'kefel-island-v1';
+// anonymous counts only (GoatCounter, no cookies, nothing personal): how many runs start and how far they get
+const track = p => { try { if (window.goatcounter && goatcounter.count) goatcounter.count({ path: p, title: p, event: true }); } catch (e) {} };
 const save = Object.assign({ facts: {}, coins: 0, best: 0, pick: 0, table: 'mix', runs: 0, mute: false, clothes: {}, wear: {}, op: 'mul', level: 'mid' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
 if (!save.owned) { save.owned = [true]; for (let i = 1; i < (save.animals || 0); i++) save.owned[i] = true; }
 if (Array.isArray(save.owned)) {                                       // older saves listed the characters by position; characters that left the game are dropped
@@ -1026,6 +1029,7 @@ function startRun() {
   audio(); timers.forEach(clearTimeout); timers = []; clearTrack();
   mode = 'run'; setHero(pickIdx()); hero.rotation.y = Math.PI; runTrack = 3 - runTrack; setMusic('run' + runTrack);
   START = DIFF[save.level].start;
+  track('run-start'); if (!save.runs) track('first-run'); track('setup/' + [...save.ops].sort().join('+') + '/' + save.level);
   run = { diff: DIFF[save.level], ops: [...save.ops], hold: save.noTip ? 1.2 : Infinity, speed: START, level: 0, dist: 0, coins: 0, hearts: 3, streak: 0, bestStreak: 0, gates: 0, correct: 0, lane: 1, px: 0, py: 0, vy: 0, inv: 0, turbo: 0, gate: null, wait: 1.2, q: null, retry: [], missed: [], over: false, t: 0 };
   paused = false; show('pauseOv', false); $('tipHide').checked = !!save.noTip;
   show('home', false); show('result', false); show('hud', true); show('tip', !save.noTip);
@@ -1129,6 +1133,7 @@ function gameOver() {
   const s0 = r.speed; tween(.9, t => { r.speed = s0 * (1 - t); });
   const meters = Math.round(r.dist / 2), record = meters > save.best && save.best > 0;
   save.coins += r.coins; save.best = Math.max(save.best, meters); save.runs++; persist();
+  track('run-end/solved-' + (r.correct >= 20 ? '20+' : r.correct >= 10 ? '10-19' : r.correct >= 5 ? '5-9' : r.correct >= 1 ? '1-4' : '0'));
   setMusic(null); later(2200, () => run === r && setMusic('menu'));          // quiet for the closing jingle, then the calm menu loop under the result card
   record ? later(700, sfx.record) : sfx.over();
   later(1300, () => {
