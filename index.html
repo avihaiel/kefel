@@ -399,7 +399,11 @@ function threeOptions(q) {
 
 /* ============================== sound ============================== */
 let ac;
-function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); }
+function audio() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} if (ac) [...Object.keys(VOL), 'menu', 'run1', 'run2'].forEach(loadSound); }
+  if (ac && ac.state === 'suspended' && !document.hidden) ac.resume();
+  syncMusic();
+}
 function tone(f, at, dur, type = 'sine', vol = .18, f2) {
   if (!ac || save.mute) return;
   const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at;
@@ -407,17 +411,54 @@ function tone(f, at, dur, type = 'sine', vol = .18, f2) {
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
   o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + .02);
 }
+/* Recorded sounds and music (made in ElevenLabs) live in audio/. The little synth stays as the fallback: it plays until a file has loaded, and for good where files cannot be fetched. */
+const BUF = {}, VOL = { coin: .45, ok: .7, bad: .7, hop: .5, turbo: .7, over: .8, record: .8, squish: .8, bonk: .9, go: .7, faster: .55 };
+function loadSound(n) {
+  if (BUF[n] !== undefined) return BUF[n];
+  return BUF[n] = fetch(`audio/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(b => new Promise((ok, no) => ac.decodeAudioData(b, ok, no))).then(b => BUF[n] = b).catch(() => BUF[n] = null);
+}
+function play(n, fallback, rate = 1) {
+  if (!ac || save.mute) return;
+  const b = BUF[n]; if (!(b instanceof AudioBuffer)) return fallback();
+  const src = ac.createBufferSource(), g = ac.createGain(); src.buffer = b; src.playbackRate.value = rate; g.gain.value = VOL[n]; src.connect(g).connect(ac.destination); src.start();
+}
+// music: one calm loop for the menu, two livelier ones that take turns in the run. `end` is where a pass stops (before any fade the track has), `x` how long it melts into the next pass.
+const TRACK = { menu: { end: 58.2, x: 1.4, vol: .5 }, run1: { end: 59.95, x: .12, vol: .3 }, run2: { end: 59.5, x: .12, vol: .3 } };
+const music = { want: null, name: null, gain: null, timer: 0 };
+function setMusic(name) { music.want = name; syncMusic(); }
+function stopMusic() {
+  clearTimeout(music.timer); const g = music.gain; music.gain = null; music.name = null; if (!g) return;
+  const t = ac.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + .5); setTimeout(() => g.disconnect(), 800);
+}
+function loopFrom(name, b, g, at) {
+  const T = TRACK[name], src = ac.createBufferSource(), e = ac.createGain(); src.buffer = b; src.connect(e).connect(g);
+  e.gain.setValueAtTime(0, at); e.gain.linearRampToValueAtTime(1, at + T.x); e.gain.setValueAtTime(1, at + T.end - T.x); e.gain.linearRampToValueAtTime(0, at + T.end);
+  src.start(at); src.stop(at + T.end + .05);
+  const next = at + T.end - T.x; music.timer = setTimeout(() => { if (music.gain === g) loopFrom(name, b, g, next); }, Math.max(0, next - ac.currentTime - 1.5) * 1000);
+}
+function syncMusic() {
+  if (!ac) return; const want = save.mute ? null : music.want; if (want === music.name) return;
+  stopMusic(); music.name = want; if (!want) return;
+  Promise.resolve(loadSound(want)).then(b => {
+    if (music.name !== want || music.gain || !(b instanceof AudioBuffer)) return;
+    const g = music.gain = ac.createGain(), t = ac.currentTime + .05; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(TRACK[want].vol, t + .8); g.connect(ac.destination); loopFrom(want, b, g, t);
+  });
+}
+document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });   // no music from a tab or a phone screen nobody is looking at
+let runTrack = Math.random() < .5 ? 1 : 2;
 const sfx = {
-  coin: () => tone(1250, 0, .09, 'square', .05, 1900),
-  ok: () => [523, 659, 784].forEach((f, i) => tone(f, i * .07, .22, 'triangle')),
-  bad: () => tone(240, 0, .35, 'sawtooth', .12, 110),
-  hop: () => tone(380, 0, .16, 'sine', .14, 760),
+  coin: () => play('coin', () => tone(1250, 0, .09, 'square', .05, 1900), .94 + Math.random() * .14),
+  ok: () => play('ok', () => [523, 659, 784].forEach((f, i) => tone(f, i * .07, .22, 'triangle'))),
+  bad: () => play('bad', () => tone(240, 0, .35, 'sawtooth', .12, 110)),
+  bonk: () => play('bonk', () => tone(240, 0, .35, 'sawtooth', .12, 110)),
+  squish: () => play('squish', () => tone(240, 0, .35, 'sawtooth', .12, 110)),
+  hop: () => play('hop', () => tone(380, 0, .16, 'sine', .14, 760), .95 + Math.random() * .1),
   lane: () => tone(520, 0, .06, 'sine', .07, 640),
-  go: () => [392, 523, 784].forEach((f, i) => tone(f, i * .09, .2, 'triangle')),
-  faster: () => [440, 554, 659, 880].forEach((f, i) => tone(f, i * .05, .14, 'square', .07)),
-  turbo: () => [523, 659, 784, 988, 1175, 1568].forEach((f, i) => tone(f, i * .06, .25, 'triangle')),
-  over: () => [523, 440, 349, 262].forEach((f, i) => tone(f, i * .16, .3, 'triangle', .18)),
-  record: () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * .12, .3, 'triangle', .2)),
+  go: () => play('go', () => [392, 523, 784].forEach((f, i) => tone(f, i * .09, .2, 'triangle'))),
+  faster: () => play('faster', () => [440, 554, 659, 880].forEach((f, i) => tone(f, i * .05, .14, 'square', .07))),
+  turbo: () => play('turbo', () => [523, 659, 784, 988, 1175, 1568].forEach((f, i) => tone(f, i * .06, .25, 'triangle'))),
+  over: () => play('over', () => [523, 440, 349, 262].forEach((f, i) => tone(f, i * .16, .3, 'triangle', .18))),
+  record: () => play('record', () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * .12, .3, 'triangle', .2))),
   squeak: () => tone(700 + rnd(500), 0, .12, 'sine', .12, 1300),
 };
 
@@ -953,14 +994,14 @@ const hideRings = all => rings.forEach(r => { if (all) r.userData.fx = null; if 
 function clearTrack() { ents.slice().forEach(kill); hideRings(true); dizzy.visible = false; }
 function goHome() {
   timers.forEach(clearTimeout); timers = []; clearTrack(); run = null; mode = 'home'; view = pickIdx(); look = { ...save.wear }; spin.y = 0; spin.v = 0; spin.target = null;
-  setHero(view); hero.position.set(0, 0, 0);
+  setHero(view); hero.position.set(0, 0, 0); setMusic('menu');
   show('home', true); show('hud', false); show('result', false); show('tip', false); $('turbo').style.opacity = 0;
   renderHome(); layout();
 }
 let START = 9;
 function startRun() {
   audio(); timers.forEach(clearTimeout); timers = []; clearTrack();
-  mode = 'run'; setHero(pickIdx()); hero.rotation.y = Math.PI;
+  mode = 'run'; setHero(pickIdx()); hero.rotation.y = Math.PI; runTrack = 3 - runTrack; setMusic('run' + runTrack);
   START = DIFF[save.level].start;
   run = { diff: DIFF[save.level], ops: [...save.ops], hold: 2, speed: START, level: 0, dist: 0, coins: 0, hearts: 3, streak: 0, bestStreak: 0, gates: 0, correct: 0, lane: 1, px: 0, py: 0, vy: 0, inv: 0, turbo: 0, gate: null, wait: 1.2, q: null, retry: [], missed: [], over: false, t: 0 };
   show('home', false); show('result', false); show('hud', true); show('tip', true);
@@ -1050,7 +1091,7 @@ function hitObstacle(e) {
     leave(e, .5, (k, dt, dz) => { p.z -= dz * 1.6; p.y += dt * 11; p.x += side * dt * 5; e.g.rotation.x += dt * 16; e.g.rotation.z += dt * 11; e.g.scale.setScalar(1 - k * k); }); return;
   }
   if (run.inv > 0) return;
-  run.hearts--; run.inv = 1.5; run.bonk = 1; shake = .4; sfx.bad(); run.speed = Math.max(floorSpeed(), run.speed - .5);
+  run.hearts--; run.inv = 1.5; run.bonk = 1; shake = .4; (e.type === 'grump' ? sfx.squish : sfx.bonk)(); run.speed = Math.max(floorSpeed(), run.speed - .5);
   burst(p.x, .8, 0, 14, e.type === 'grump' ? 0x8f6bff : 0xff7eb6, 6); toast('אופס!'); hud();
   if (e.type === 'log') leave(e, .7, (k, dt, dz) => { p.z -= dz * 1.5; p.x += side * dt * 6; p.y = Math.sin(k * Math.PI) * 1.5; e.g.rotation.y += dt * 13; e.g.rotation.z += dt * 9; e.g.scale.setScalar(1 - k * k * k); });   // the candy roll is kicked ahead and tumbles off the road
   else leave(e, .6, (k, dt, dz) => {                                    // the jelly squashes flat, springs back up twice its height and pops
@@ -1064,6 +1105,7 @@ function gameOver() {
   const s0 = r.speed; tween(.9, t => { r.speed = s0 * (1 - t); });
   const meters = Math.round(r.dist / 2), record = meters > save.best && save.best > 0;
   save.coins += r.coins; save.best = Math.max(save.best, meters); save.runs++; persist();
+  setMusic(null); later(2200, () => run === r && setMusic('menu'));          // quiet for the closing jingle, then the calm menu loop under the result card
   record ? later(700, sfx.record) : sfx.over();
   later(1300, () => {
     if (run !== r) return;
@@ -1118,7 +1160,7 @@ $('play').onclick = () => {
 $('prev').onclick = () => browse(-1); $('next').onclick = () => browse(1);
 $('back').onclick = () => { if (run && !run.over) { save.coins += run.coins; persist(); } goHome(); };
 $('toHome').onclick = goHome; $('again').onclick = startRun;
-$('mute').onclick = () => { save.mute = !save.mute; persist(); renderHome(); };
+$('mute').onclick = () => { save.mute = !save.mute; persist(); renderHome(); audio(); };
 let boardOp = 'mul';
 $('openBoard').onclick = () => { boardOp = save.ops[0]; renderBoard(); show('boardOv', true); };
 $('closeBoard').onclick = () => show('boardOv', false);
@@ -1279,7 +1321,7 @@ document.fonts && document.fonts.load('700 100px Fredoka');
 makeThumbs(); setHero(pickIdx()); goHome(); frame();
 if (matchMedia('(pointer: coarse)').matches) { $('tipMove').textContent = 'נוגעים בצד: מחליפים נתיב'; $('tipJump').textContent = 'מחליקים למעלה: קופצים'; }
 window.splashReady && window.splashReady();
-window.__game = { save, ANIMALS, startRun, move, jump, LX, get run() { return run; }, get ents() { return ents; } };
+window.__game = { save, ANIMALS, BUF, music, get ac() { return ac; }, startRun, move, jump, LX, get run() { return run; }, get ents() { return ents; } };
 </script>
 </body>
 </html>
