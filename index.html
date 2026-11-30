@@ -846,7 +846,7 @@ function build(type) {
 const ents = [];
 function spawn(type, lane, z, y = 0) {
   const e = pools[type].find(p => !p.on) || (pools[type].push(build(type)), pools[type].at(-1));
-  e.on = true; e.out = null; e.hop = 0; e.ph = lane * 2 + z; e.jumped = false; e.lane = lane; e.y = y; e.g.visible = true; e.g.position.set(LX[lane], type === 'coin' ? y + .9 : 0, z); e.g.rotation.set(0, 0, 0); e.g.scale.setScalar(1);
+  e.on = true; e.out = null; if (type === 'coin') e.g.children[1].visible = true; e.hop = 0; e.ph = lane * 2 + z; e.jumped = false; e.lane = lane; e.y = y; e.g.visible = true; e.g.position.set(LX[lane], type === 'coin' ? y + .9 : 0, z); e.g.rotation.set(0, 0, 0); e.g.scale.setScalar(1);
   ents.push(e); return e;
 }
 function kill(e) { e.on = false; e.out = null; e.g.visible = false; ents.splice(ents.indexOf(e), 1); }
@@ -1197,7 +1197,16 @@ function layout() {
     const fh = portrait ? Math.max(.25, (H - panel.height) / H) : Math.max(.3, (H - ward.getBoundingClientRect().height - 24) / H);
     cam.hd = Math.max(2.9 / 2 / (tan * fh), 3.2 / 2 / (tan * camera.aspect * fw)); cam.cx = portrait ? .5 : fw / 2; cam.cy = fh / 2;
     camera.setViewOffset(W, H, (.5 - cam.cx) * W, (.5 - cam.cy) * H, W, H);
-  } else camera.clearViewOffset();
+  } else {
+    camera.clearViewOffset();
+    // On a tall phone screen the answers first show far below the top bar. The question drops to sit right above that spot, so the eye reads question then answers in one glance and then stays on the track.
+    const q = $('q'); q.style.marginTop = '';
+    if (portrait) {
+      const pc = camera.clone(); pc.fov = 60; pc.position.set(0, cam.y, cam.z); pc.lookAt(0, .8, -8); pc.updateProjectionMatrix(); pc.updateMatrixWorld();
+      const y = (1 - V.set(0, 7.4, -START * 6).project(pc).y) / 2 * H, r = q.getBoundingClientRect();   // top edge of the big numbers when a gate appears
+      if (r.height) q.style.marginTop = Math.max(0, Math.min(H * .3, y - 14 - r.bottom)) / zoom + 'px';
+    }
+  }
 }
 addEventListener('resize', layout);
 
@@ -1248,7 +1257,7 @@ function frame() {
         if (!e.jumped && p.z > .3 && e.lane === lane && r.py >= .6 && !holding) { e.jumped = true; e.hop = .35; burst(p.x, 1, p.z, 5, 0xffffff, 3); }
       }
       if (!r.over && !holding && Math.abs(p.z) < .75 && e.lane === lane) {
-        if (e.type === 'coin') { if (Math.abs(r.py - e.y) < 1.1) { r.coins += r.turbo > 0 ? 2 : 1; sfx.coin(); burst(p.x, p.y, 0, 5, 0xffd23f, 3); leave(e, .22, (k, dt, dz) => { p.z -= dz; p.x += (r.px - p.x) * .3; p.y += dt * 7; e.g.rotation.y += dt * 30; e.g.scale.setScalar(1 + k * .5 - k * k * 1.5); }); hud(); continue; } }
+        if (e.type === 'coin') { if (Math.abs(r.py - e.y) < 1.1) { r.coins += r.turbo > 0 ? 2 : 1; sfx.coin(); burst(p.x, p.y, 0, 5, 0xffd23f, 3); e.g.children[1].visible = false; leave(e, .22, (k, dt, dz) => { p.z -= dz; p.x += (r.px - p.x) * .3; p.y += dt * 7; e.g.rotation.y += dt * 30; e.g.scale.setScalar(1 + k * .5 - k * k * 1.5); }); hud(); continue; } }
         else if (e.type === 'grump' || r.py < .6) { hitObstacle(e); continue; }
       }
       if (p.z > 9) kill(e);
