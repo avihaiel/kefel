@@ -431,6 +431,7 @@ scene.fog = new THREE.Fog(0xffd0ea, 50, 112);
 const camera = new THREE.PerspectiveCamera(60, 1, .1, 260);
 scene.add(new THREE.HemisphereLight(0xfff4fb, 0xffc9e6, 1.55));
 const sun = new THREE.DirectionalLight(0xfff2d9, 1.75); sun.position.set(9, 20, 7); sun.target.position.set(0, 0, -14); scene.add(sun, sun.target);
+scene.traverse(o => o.isLight && o.layers.enable(1));                  // layer 1 = the hero's own pass, and it needs the same light
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .04;
 Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 36, bottom: -36, near: 1, far: 80 });
 
@@ -804,10 +805,10 @@ function build(type) {
 const ents = [];
 function spawn(type, lane, z, y = 0) {
   const e = pools[type].find(p => !p.on) || (pools[type].push(build(type)), pools[type].at(-1));
-  e.on = true; e.lane = lane; e.y = y; e.g.visible = true; e.g.position.set(LX[lane], type === 'coin' ? y + .9 : 0, z); e.g.rotation.set(0, 0, 0); e.g.scale.setScalar(1);
+  e.on = true; e.out = null; e.hop = 0; e.ph = lane * 2 + z; e.jumped = false; e.lane = lane; e.y = y; e.g.visible = true; e.g.position.set(LX[lane], type === 'coin' ? y + .9 : 0, z); e.g.rotation.set(0, 0, 0); e.g.scale.setScalar(1);
   ents.push(e); return e;
 }
-function kill(e) { e.on = false; e.g.visible = false; ents.splice(ents.indexOf(e), 1); }
+function kill(e) { e.on = false; e.out = null; e.g.visible = false; ents.splice(ents.indexOf(e), 1); }
 
 const BCOL = [0xff5fa2, 0xffb300, 0x3fb5ff, 0x4fd1ae, 0x9b6bff, 0xff8c42];
 const texCache = {};
@@ -828,6 +829,11 @@ const rings = LX.map((x, i) => {                                     // answer g
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, fog: false, depthTest: false, depthWrite: false })); s.position.y = 1.35; s.renderOrder = 10; g.add(s);   // the numbers are drawn last and ignore depth, so no tree, balloon or donut rim can ever cover an answer
   shadows(d); g.userData = { mat, s, d, halo, i }; scene.add(g); return g;
 });
+
+// leaving the track with a little show: fn(k, dt, dz) runs until k reaches 1, and nothing can be hit meanwhile
+const leave = (e, dur, fn, done) => { e.out = { t: 0, dur, fn, done }; };
+const dizzy = new THREE.Group(); dizzy.visible = false; scene.add(dizzy);        // stars that circle the head after a bump
+for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(G.star, new THREE.MeshBasicMaterial({ color: [0xffe066, 0xffffff, 0xff8cc0][k] })); const a = k / 3 * Math.PI * 2; m.position.set(Math.cos(a) * .5, 0, Math.sin(a) * .5); m.scale.setScalar(.3); dizzy.add(m); }
 
 /* ---------- tweens & particles ---------- */
 const tweens = [];
@@ -881,7 +887,7 @@ $('tipIcMove').innerHTML = ic('left') + ic('right'); $('tipIcJump').innerHTML = 
 
 function toast(txt) { const t = $('toast'); t.textContent = txt; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); }
 
-function setHero(i) { if (hero) scene.remove(hero); hero = makeAnimal(i, mode === 'home' ? look : save.wear); scene.add(hero); }
+function setHero(i) { if (hero) scene.remove(hero); hero = makeAnimal(i, mode === 'home' ? look : save.wear); hero.traverse(o => o.layers.enable(1)); scene.add(hero); }
 
 function renderHome() {
   const owned = !!save.owned[ANIMALS[view].id], p = price(view);
@@ -943,7 +949,8 @@ let heroJump = 0;
 const spin = { y: 0, v: 0, target: null, sway: 1 };                   // turning the character on the home screen: y angle, speed, and an angle it is turning to on its own
 const MOUSE_SPIN = 3.2;                                               // rad/s: with a mouse the turn speed is fixed, with a finger it follows the swipe
 
-function clearTrack() { ents.slice().forEach(kill); rings.forEach(r => r.visible = false); }
+const hideRings = all => rings.forEach(r => { if (all) r.userData.fx = null; if (!r.userData.fx) r.visible = false; });   // a donut in the middle of its exit finishes it
+function clearTrack() { ents.slice().forEach(kill); hideRings(true); dizzy.visible = false; }
 function goHome() {
   timers.forEach(clearTimeout); timers = []; clearTrack(); run = null; mode = 'home'; view = pickIdx(); look = { ...save.wear }; spin.y = 0; spin.v = 0; spin.target = null;
   setHero(view); hero.position.set(0, 0, 0);
@@ -975,6 +982,7 @@ function spawnGate() {
   const opts = threeOptions(q), cols = shuffle(BCOL.slice());
   run.gate = { z: -D, opts, done: false };
   rings.forEach((r, i) => {
+    const U = r.userData; U.fx = null; U.d.position.set(0, 1.35, 0); U.d.rotation.set(0, 0, 0); U.d.scale.setScalar(1); U.s.visible = true; U.halo.visible = true; U.halo.scale.setScalar(4.2); U.mat.emissiveIntensity = .22; r.position.x = LX[i];
     r.visible = true; r.position.z = -D; r.userData.mat.color.set(cols[i]); r.userData.mat.emissive.set(cols[i]); r.userData.halo.material.color.set(cols[i]);
     r.userData.s.material.map = numTex(opts[i]); r.userData.s.material.needsUpdate = true; r.userData.col = cols[i];
     tween(.4, t => r.scale.setScalar(back(t)));
@@ -1001,16 +1009,34 @@ function passGate() {
   g.done = true; run.gates++;
   $('expr').innerHTML = `${q.txt} = <b>${q.ans}</b>`; $('qLbl').textContent = ok ? 'נכון!' : 'התשובה הנכונה:';
   $('q').className = ok ? 'ok' : 'bad';
-  const r = rings[lane]; r.visible = false; burst(LX[lane], 1.3, 0, ok ? 30 : 12, ok ? null : 0xb9b2cc, ok ? 7 : 4);
+  const r = rings[lane], R = r.userData; burst(LX[lane], 1.3, 0, ok ? 30 : 12, ok ? null : 0xb9b2cc, ok ? 7 : 4);
+  R.s.visible = false; R.halo.visible = false;
+  if (ok) {                                                            // right: the donut becomes a hula hoop around the runner, spins, and pops into stars
+    R.fx = { t: 0, dur: .5, fn(k) {
+      r.position.set(run.px, 0, 0); R.d.rotation.x = Math.min(1, k * 4) * Math.PI / 2; R.d.rotation.z += .45;
+      R.d.position.y = .95 + run.py + Math.sin(k * Math.PI * 2) * .3; R.d.scale.setScalar(k < .7 ? 1 + k * .45 : 1.32 * (1 - (k - .7) / .3));
+    }, done() { burst(run.px, 1 + run.py, 0, 18, null, 6); } };
+  } else {                                                             // wrong: it goes grey, the runner is stuck in it for a moment, then it wobbles off and falls flat
+    R.mat.color.set(0xb9b2cc); R.mat.emissive.set(0x4a3b6b);
+    R.fx = { t: 0, dur: .8, fn(k, dt, dz) {
+      if (k < .3) r.position.set(run.px + Math.sin(k * 90) * .12, 0, 0); else r.position.z += dz;
+      const f = Math.max(0, (k - .3) / .7); R.d.rotation.z = Math.sin(k * 40) * .35 * (1 - k); R.d.rotation.x = -f * Math.PI / 2; R.d.position.y = 1.35 - f * 1.1; R.d.scale.setScalar(1 - f * .35);
+    } };
+  }
+  rings.forEach((o, i) => {
+    if (i === lane) return; const O = o.userData, good = g.opts[i] === q.ans;
+    if (good) O.fx = { t: 0, dur: .7, fn(k, dt, dz) { o.position.z += dz * .45; const pu = 1 + Math.abs(Math.sin(k * Math.PI * 3)) * .3; O.d.scale.setScalar(pu); O.halo.scale.setScalar(4.2 * pu * 1.3); O.mat.emissiveIntensity = .22 + pu * .5; O.s.scale.setScalar(1.75 * pu * 1.25); } };   // the right one that was missed slows down and flashes, so it gets seen
+    else O.fx = { t: 0, dur: .3, fn(k, dt, dz) { o.position.z += dz; O.d.scale.setScalar(1 - k); O.d.rotation.z += dt * 14; O.s.scale.setScalar(1.75 * (1 - k)); O.halo.scale.setScalar(4.2 * (1 - k)); } };
+  });
   grade(q.op, q.a, q.b, ok);
   if (ok) {
-    run.correct++; run.streak++; run.bestStreak = Math.max(run.bestStreak, run.streak); run.coins += run.diff.star; run.speed += .2; run.wait = .5; sfx.ok();
+    run.correct++; run.streak++; run.bestStreak = Math.max(run.bestStreak, run.streak); run.coins += run.diff.star; run.speed += .2; run.wait = .5; run.cheer = .55; sfx.ok();
     if (run.streak % 5 === 0) {
       run.turbo = 5; $('turbo').style.opacity = 1; later(150, sfx.turbo);
       if (run.hearts < 3) { run.hearts++; toast('טורבו קשת! 🌈 +❤️'); } else toast('טורבו קשת! 🌈');
     } else toast(CHEER[rnd(CHEER.length)]);
   } else {
-    run.streak = 0; run.hearts--; run.speed = Math.max(floorSpeed(), run.speed - 1); run.wait = 2.3; shake = .35; sfx.bad(); run.inv = 1.2;
+    run.streak = 0; run.hearts--; run.speed = Math.max(floorSpeed(), run.speed - 1); run.wait = 2.3; shake = .35; sfx.bad(); run.inv = 1.2; run.bonk = 1;
     run.missed.push(`${q.txt} = ${q.ans}`); run.retry.push({ op: q.op, a: q.a, b: q.b, due: run.gates + 2 });
     toast('אוי! 💔');
     if (run.hearts <= 0) gameOver();
@@ -1018,14 +1044,23 @@ function passGate() {
   hud();
 }
 function hitObstacle(e) {
-  if (run.turbo > 0) { burst(e.g.position.x, .8, 0, 16, null, 6); kill(e); run.coins++; sfx.coin(); hud(); return; }
+  const p = e.g.position, side = p.x > .1 ? 1 : p.x < -.1 ? -1 : Math.random() < .5 ? 1 : -1;
+  if (run.turbo > 0) {                                                  // turbo: it is sent spinning up into the sky
+    burst(p.x, .8, 0, 16, null, 6); run.coins++; sfx.coin(); hud();
+    leave(e, .5, (k, dt, dz) => { p.z -= dz * 1.6; p.y += dt * 11; p.x += side * dt * 5; e.g.rotation.x += dt * 16; e.g.rotation.z += dt * 11; e.g.scale.setScalar(1 - k * k); }); return;
+  }
   if (run.inv > 0) return;
-  run.hearts--; run.inv = 1.5; shake = .4; sfx.bad(); run.speed = Math.max(floorSpeed(), run.speed - .5);
-  burst(e.g.position.x, .8, 0, 14, e.type === 'grump' ? 0x8f6bff : 0xff7eb6, 6); kill(e); toast('אופס!'); hud();
+  run.hearts--; run.inv = 1.5; run.bonk = 1; shake = .4; sfx.bad(); run.speed = Math.max(floorSpeed(), run.speed - .5);
+  burst(p.x, .8, 0, 14, e.type === 'grump' ? 0x8f6bff : 0xff7eb6, 6); toast('אופס!'); hud();
+  if (e.type === 'log') leave(e, .7, (k, dt, dz) => { p.z -= dz * 1.5; p.x += side * dt * 6; p.y = Math.sin(k * Math.PI) * 1.5; e.g.rotation.y += dt * 13; e.g.rotation.z += dt * 9; e.g.scale.setScalar(1 - k * k * k); });   // the candy roll is kicked ahead and tumbles off the road
+  else leave(e, .6, (k, dt, dz) => {                                    // the jelly squashes flat, springs back up twice its height and pops
+    p.z -= dz * (k < .5 ? 1 : .4); const q = k < .3 ? k / .3 : 1, up = k < .3 ? 0 : (k - .3) / .7;
+    e.g.scale.set(1 + q * .5 - up * .9, 1 - q * .55 + up * 1.5, 1 + q * .5 - up * .9); p.y = up * up * 1.2; e.g.rotation.y += dt * up * 20;
+  }, () => burst(p.x, 1.4, p.z, 14, 0xa98bff, 6));
   if (run.hearts <= 0) gameOver();
 }
 function gameOver() {
-  const r = run; if (r.over) return; r.over = true; rings.forEach(g => g.visible = false); show('tip', false); $('turbo').style.opacity = 0; r.turbo = 0;
+  const r = run; if (r.over) return; r.over = true; hideRings(); show('tip', false); $('turbo').style.opacity = 0; r.turbo = 0;
   const s0 = r.speed; tween(.9, t => { r.speed = s0 * (1 - t); });
   const meters = Math.round(r.dist / 2), record = meters > save.best && save.best > 0;
   save.coins += r.coins; save.best = Math.max(save.best, meters); save.runs++; persist();
@@ -1160,10 +1195,18 @@ function frame() {
     const lane = Math.round(r.px / 2.1) + 1;
     for (let i = ents.length - 1; i >= 0; i--) {
       const e = ents[i], p = e.g.position; p.z += dz;
+      if (e.out) { const o = e.out; o.t += dt; const k = Math.min(1, o.t / o.dur); o.fn(k, dt, dz); if (k === 1) { o.done && o.done(); kill(e); } continue; }
       if (e.type === 'coin') { e.g.rotation.y += dt * 4; p.y = e.y + .9 + Math.sin(time * 4 + p.z) * .08; if (r.turbo > 0 && p.z > -9 && p.z < 1) { p.x += (r.px - p.x) * dt * 9; e.lane = lane; } }
-      else if (e.type === 'grump') { e.g.scale.y = 1 + Math.sin(time * 6 + p.z) * .05; }
+      else if (e.type === 'grump') {                                   // the jelly watches the runner come and hops faster the closer they get
+        const near = Math.max(0, Math.min(1, 1 + p.z / 16)), hop = Math.abs(Math.sin(e.ph += dt * (4 + near * 6)));   // the phase is added up frame by frame: multiplying the clock by a changing speed made it jitter
+        p.y = hop * (.06 + near * .22); e.g.scale.y = 1 + (hop - .5) * (.08 + near * .1); e.g.scale.x = e.g.scale.z = 1 - (hop - .5) * .06;
+        if (p.z < 0) e.g.rotation.y += (Math.atan2(r.px - p.x, Math.max(1.2, -p.z)) - e.g.rotation.y) * Math.min(1, dt * 8);
+      } else {                                                         // the candy roll rocks on the road, and gives a happy hop when it is jumped
+        if (e.hop > 0) { e.hop -= dt; p.y = Math.sin((1 - e.hop / .35) * Math.PI) * .5; e.g.rotation.y += dt * 18; } else { p.y = Math.abs(Math.sin(time * 5 + p.z)) * .06; e.g.rotation.z = Math.sin(time * 4 + p.z) * .07; }
+        if (!e.jumped && p.z > .3 && e.lane === lane && r.py >= .6 && !holding) { e.jumped = true; e.hop = .35; burst(p.x, 1, p.z, 5, 0xffffff, 3); }
+      }
       if (!r.over && !holding && Math.abs(p.z) < .75 && e.lane === lane) {
-        if (e.type === 'coin') { if (Math.abs(r.py - e.y) < 1.1) { r.coins += r.turbo > 0 ? 2 : 1; sfx.coin(); burst(p.x, p.y, 0, 5, 0xffd23f, 3); kill(e); hud(); continue; } }
+        if (e.type === 'coin') { if (Math.abs(r.py - e.y) < 1.1) { r.coins += r.turbo > 0 ? 2 : 1; sfx.coin(); burst(p.x, p.y, 0, 5, 0xffd23f, 3); leave(e, .22, (k, dt, dz) => { p.z -= dz; p.x += (r.px - p.x) * .3; p.y += dt * 7; e.g.rotation.y += dt * 30; e.g.scale.setScalar(1 + k * .5 - k * k * 1.5); }); hud(); continue; } }
         else if (e.type === 'grump' || r.py < .6) { hitObstacle(e); continue; }
       }
       if (p.z > 9) kill(e);
@@ -1172,25 +1215,38 @@ function frame() {
       r.gate.z += dz;
       const f = Math.min(3.3, Math.max(1, -r.gate.z / 13));           // far away the numbers float big above the donuts, then settle into them
       rings.forEach((g, i) => {
+        if (g.userData.fx) return;
         g.position.z = r.gate.z; g.position.y = Math.sin(time * 2.5 + i * 2) * .1; g.userData.d.rotation.z += dt * .6;
         const s = g.userData.s; s.scale.setScalar(1.75 * f); s.position.set((i - 1) * Math.max(0, 1.85 * f - 2.1), 1.35 + (f - 1) * 1.15, .05);
       });
       if (!r.gate.done && r.gate.z >= -.3 && !r.over) passGate();
-      if (r.gate && r.gate.z > 5) { rings.forEach(g => g.visible = false); r.gate = null; }
+      if (r.gate && r.gate.z > 5) { hideRings(); r.gate = null; }
     }
+    for (const g of rings) { const x = g.userData.fx; if (!x) continue; x.t += dt; const k = Math.min(1, x.t / x.dur); x.fn(k, dt, dz); if (k === 1) { g.userData.fx = null; g.visible = false; x.done && x.done(); } }
     if (!r.over && !holding) {
       if (!r.gate || r.gate.done) r.wait -= dt;
-      if (r.gate && r.gate.done && r.wait <= 0) { rings.forEach(g => g.visible = false); r.gate = null; }
+      if (r.gate && r.gate.done && r.wait <= 0) { hideRings(); r.gate = null; }
       if (!r.gate && r.wait <= 0) spawnGate();
     }
     $('dist').textContent = Math.round(r.dist / 2) + " מ'";
 
-    hero.position.x = r.px; hero.visible = r.over || r.inv <= 0 || Math.sin(time * 40) > 0;
+    hero.position.x = r.px; hero.visible = r.over || r.inv <= 0 || r.bonk > .3 || Math.sin(time * 40) > 0;   // no blinking while the bump is being acted out
     const ph = holding ? time * 6 : r.dist * .8, air = r.py > 0;
     const bob = air || r.over ? 0 : Math.abs(Math.sin(ph)) * (holding ? .05 : .14);
     u.body.position.y = r.py + bob; u.body.rotation.x = r.over || holding ? 0 : .18 + (air ? -.32 : 0);
     u.body.rotation.z = (LX[r.lane] - r.px) * .22; u.body.scale.y = 1 + (air ? .08 : -bob * .4);
     if (!r.over && !holding) limbs(u, ph, air);
+    if (r.cheer > 0 && !r.over) {
+      r.cheer -= dt; const k = 1 - Math.max(0, r.cheer) / .55, e = 1 - (1 - k) * (1 - k);
+      hero.rotation.y = Math.PI + e * Math.PI * 2; u.body.position.y += Math.sin(k * Math.PI) * .4; u.body.rotation.x = 0; u.arms.forEach(a => { a.position.y = .98; a.position.z = .1; });
+      if (r.cheer <= 0) hero.rotation.y = Math.PI;
+    }
+    if (r.bonk > 0) {
+      r.bonk -= dt; const k = 1 - Math.max(0, r.bonk), e = Math.sin(Math.min(1, k * 1.15) * Math.PI), hit = Math.max(0, 1 - k * 5);
+      u.body.rotation.x = (r.over ? 0 : .18) - e * .5; u.body.scale.y = 1 - hit * .3; u.body.scale.x = u.body.scale.z = 1 + hit * .18; u.body.rotation.z += Math.sin(time * 26) * .12 * e; u.head.rotation.z = Math.sin(time * 22) * .28 * e;
+      dizzy.visible = r.bonk > 0; dizzy.position.set(r.px, 2.05 + r.py, .1); dizzy.rotation.y = time * 9; dizzy.children.forEach((m, i) => { m.rotation.z = time * 6 + i; m.position.y = Math.sin(time * 8 + i * 2) * .06; });
+      if (r.bonk <= 0) { u.head.rotation.z = 0; u.body.scale.x = u.body.scale.z = 1; }
+    } else dizzy.visible = false;
     if (r.over) hero.rotation.y += (0 - hero.rotation.y) * dt * 4;
     shake = Math.max(0, shake - dt);
     const sx = (Math.random() - .5) * shake, sy = (Math.random() - .5) * shake;
@@ -1211,6 +1267,11 @@ function frame() {
   }
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   renderer.render(scene, camera);
+  if (mode === 'run') {                                                // the numbers ignore depth, so the hero is drawn once more on top of them: it is the one thing that may cover an answer
+    renderer.autoClear = false; renderer.shadowMap.autoUpdate = false; camera.layers.set(1);
+    renderer.render(scene, camera);
+    camera.layers.set(0); renderer.shadowMap.autoUpdate = true; renderer.autoClear = true;
+  }
   requestAnimationFrame(frame);
 }
 
